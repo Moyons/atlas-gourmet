@@ -24,15 +24,15 @@ const wish = () => state.items.filter(i => i.type === 'wish');
 const byId = id => state.items.find(i => i.id === id);
 
 /* ================= DATOS (Supabase Postgres) ================= */
-const rowToItem = r => ({ ...r, created: new Date(r.created_at).getTime(), dishes: r.dishes || [], avgPrice: r.avg_price });
+const rowToItem = r => ({ ...r, created: new Date(r.created_at).getTime(), avgPrice: r.avg_price });
 function itemToRow(it) {
-  const { id, created, type, name, city, country, address, cuisine, price, avgPrice, rating, stars, date, dishes,
-    companions, notes, reason, priority, target, link, fav, lat, lng, photos: ph } = it;
+  const { id, created, type, name, city, country, address, cuisine, price, avgPrice, rating, stars, date,
+    companions, notes, reason, priority, target, link, fav, lat, lng } = it;
   return { type, name, city: city || null, country: country || null, address: address || null, cuisine: cuisine || null,
     price: price || null, avg_price: avgPrice || null, rating: rating ?? null, stars: stars || null, date: date || null,
-    dishes: dishes || [], companions: companions || null, notes: notes || null,
+    companions: companions || null, notes: notes || null,
     reason: reason || null, priority: priority || null, target: target || null, link: link || null,
-    fav: !!fav, lat: lat ?? null, lng: lng ?? null, photos: ph || [] };
+    fav: !!fav, lat: lat ?? null, lng: lng ?? null };
 }
 async function fetchItems() {
   const { data, error } = await sb.from('items').select('*').order('created_at', { ascending: false });
@@ -54,54 +54,15 @@ async function deleteItem(id) {
   if (error) toast('No se pudo eliminar: ' + error.message);
 }
 
-/* ================= FOTOS (Supabase Storage, privadas) ================= */
-const photos = {}; // id -> [url firmada]
-async function signPaths(paths) {
-  if (!paths.length) return [];
-  const { data, error } = await sb.storage.from('photos').createSignedUrls(paths, 60 * 60 * 24 * 7);
-  if (error) return [];
-  return data.map(d => d.signedUrl).filter(Boolean);
-}
-async function loadPhotos() {
-  const all = [...new Set(state.items.flatMap(i => i.photos || []))];
-  if (!all.length) return;
-  const { data, error } = await sb.storage.from('photos').createSignedUrls(all, 60 * 60 * 24 * 7);
-  if (error) return;
-  const map = {}; data.forEach((d, i) => { if (d.signedUrl) map[all[i]] = d.signedUrl; });
-  for (const it of state.items) photos[it.id] = (it.photos || []).map(p => map[p]).filter(Boolean);
-}
-async function uploadPhoto(itemId, blob) {
-  const path = `${session.user.id}/${itemId}/${uid()}.jpg`;
-  const { error } = await sb.storage.from('photos').upload(path, blob, { contentType: 'image/jpeg' });
-  if (error) { toast('No se pudo subir la foto: ' + error.message); return null; }
-  const [url] = await signPaths([path]);
-  return { path, url };
-}
+/* ================= LIMPIEZA ================= */
+// La app no admite fotos. Esto solo borra del almacenamiento las que pudieran quedar de versiones antiguas.
 async function removePhotoPaths(paths) {
   if (!paths.length) return;
   await sb.storage.from('photos').remove(paths);
 }
-const PHOTOS_PER_ITEM = 8; // tope por restaurante: mantiene el almacenamiento bajo control
-function shrink(file, max = 1400) {
-  return new Promise((res, rej) => {
-    const img = new Image(), url = URL.createObjectURL(file);
-    img.onload = () => {
-      const s = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
-      c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(url); c.toBlob(b => b ? res(b) : rej(), 'image/jpeg', .82);
-    };
-    img.onerror = () => rej(); img.src = url;
-  });
-}
 
 /* ================= UTILIDADES VISUALES ================= */
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 3000); }
-function media(it) {
-  const p = photos[it.id]?.[0];
-  if (p) return `<div class="media"><img src="${p}" alt="" loading="lazy"></div>`;
-  return `<div class="media"><div class="gen"><span class="ini">${esc((it.name || '?')[0].toUpperCase())}</span></div></div>`;
-}
 const euro = n => n ? `<span class="eur">${'€'.repeat(n)}<i>${'€'.repeat(4 - n)}</i></span>` : '';
 const fmtDate = d => d ? new Date(d + 'T12:00').toLocaleDateString('es-ES', { year: 'numeric', month: 'long', day: 'numeric' }) : '';
 function observe() {}
@@ -128,7 +89,7 @@ function render() {
 function filtered() {
   const q = filters.q.toLowerCase();
   const out = state.items.filter(i => i.type === view &&
-    (!q || [i.name, i.city, i.country, i.cuisine, i.notes, i.reason, ...(i.dishes || [])].join(' ').toLowerCase().includes(q)) &&
+    (!q || [i.name, i.city, i.country, i.cuisine, i.notes, i.reason].join(' ').toLowerCase().includes(q)) &&
     (!filters.cuisine || i.cuisine === filters.cuisine) && (!filters.fav || i.fav));
   const cmp = {
     date: (a, b) => (b.date || '').localeCompare(a.date || '') || b.created - a.created,
@@ -146,7 +107,7 @@ function renderList() {
   const sorts = isV ? [['date', 'Más recientes'], ['rating', 'Mejor valorados'], ['name', 'A–Z']] : [['prio', 'Mayor prioridad'], ['added', 'Último añadido'], ['name', 'A–Z']];
   let html = '';
   if (all.length) html += `<div class="toolbar">
-    <div class="search"><input id="q" placeholder="Buscar nombre, ciudad, plato…" value="${esc(filters.q)}"></div>
+    <div class="search"><input id="q" placeholder="Buscar nombre, ciudad, cocina…" value="${esc(filters.q)}"></div>
     <select class="pill" id="sort">${sorts.map(([v, l]) => `<option value="${v}" ${filters.sort === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
     ${cuisines.length ? `<select class="pill" id="cuis"><option value="">Todas las cocinas</option>${cuisines.map(c => `<option ${filters.cuisine === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>` : ''}
     <button class="chip ${filters.fav ? 'on' : ''}" id="favf">♥ Favoritos</button></div>`;
@@ -208,7 +169,7 @@ function bindCards() {
 /* ================= DETALLE ================= */
 function openDetail(id) {
   const it = byId(id); if (!it) return;
-  const isV = it.type === 'visited', ph = photos[id] || [];
+  const isV = it.type === 'visited';
   const fact = (l, v) => v ? `<div class="fact"><small>${l}</small><div>${v}</div></div>` : '';
   const dt = $('#detail');
   dt.innerHTML = `<div class="d-nav"><button class="circle" id="d-back">Volver</button><button class="circle" id="d-edit">Editar</button></div>
@@ -225,39 +186,34 @@ function openDetail(id) {
       </div>` : ''}
       ${it.address ? sec('Dirección', `<p>${esc(it.address)}</p><p><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([it.name, it.address, it.city, it.country].filter(Boolean).join(', '))}" target="_blank" rel="noopener">Cómo llegar</a></p>`) : ''}
       ${it.reason ? sec('Por qué quiero ir', `<p>${esc(it.reason)}</p>`) : ''}
-      ${it.dishes?.length ? sec('Platos que no olvido', `<div class="dishes">${it.dishes.map((d, i) => `<div class="dish"><i>${String(i + 1).padStart(2, '0')}</i>${esc(d)}</div>`).join('')}</div>`) : ''}
       ${it.notes ? sec('Notas', `<p>${esc(it.notes)}</p>`) : ''}
-      ${ph.length > 1 || (ph.length && it.notes) ? sec('Fotos', `<div class="gallery">${ph.map(u => `<img src="${u}" alt="" loading="lazy">`).join('')}</div>`) : ''}
       ${it.link ? sec('Web / reservas', `<p><a href="${esc(it.link)}" target="_blank" rel="noopener">${esc(it.link)}</a></p>`) : ''}
       <div class="d-actions"><button class="btn danger" id="d-del">Eliminar</button>${!isV ? '<button class="btn wine" id="d-went">Ya he ido</button>' : ''}</div>
     </div>`;
   dt.classList.add('open'); dt.setAttribute('aria-hidden', 'false'); dt.scrollTop = 0; document.body.classList.add('lock');
-  $$('.gallery img', dt).forEach(im => im.onclick = () => { const lb = $('#lightbox'); lb.innerHTML = `<img src="${im.src}">`; lb.classList.add('open'); });
   $('#d-back').onclick = closeDetail;
   $('#d-edit').onclick = () => openForm(it);
   $('#d-del').onclick = async () => {
     if (!(await confirmDialog(`¿Eliminar "${it.name}"?`, { okText: 'Eliminar' }))) return;
-    state.items = state.items.filter(i => i !== it); delete photos[it.id]; closeDetail(); render(); toast('Eliminado');
+    state.items = state.items.filter(i => i !== it); closeDetail(); render(); toast('Eliminado');
     await deleteItem(it.id); if (it.photos?.length) await removePhotoPaths(it.photos);
   };
   $('#d-went')?.addEventListener('click', () => openForm({ ...it, type: 'visited', date: today(), __promote: true }));
 }
 const sec = (t, h) => `<div class="d-sec"><h4>${t}</h4>${h}</div>`;
 function closeDetail() { const d = $('#detail'); d.classList.remove('open'); d.setAttribute('aria-hidden', 'true'); document.body.classList.remove('lock'); }
-$('#lightbox').onclick = () => $('#lightbox').classList.remove('open');
 
 /* ================= FORMULARIO ================= */
 async function openForm(src) {
   const editing = !!src.id && !src.__promote;
-  const d = { type: 'visited', name: '', city: '', country: '', address: '', cuisine: '', price: 0, avgPrice: '', rating: 7.5, stars: 0, date: today(), dishes: [], companions: '', notes: '', reason: '', priority: 2, target: '', link: '', fav: false, ...src };
+  const d = { type: 'visited', name: '', city: '', country: '', address: '', cuisine: '', price: 0, avgPrice: '', rating: 7.5, stars: 0, date: today(), companions: '', notes: '', reason: '', priority: 2, target: '', link: '', fav: false, ...src };
   let type = d.type, price = d.price, stars_ = d.stars, prio = d.priority, busy = false;
-  let pics = (src.photos || []).map((p, i) => ({ path: p, url: (photos[src.id] || [])[i] }));
   const cuisines = ['Española', 'Italiana', 'Francesa', 'Japonesa', 'Mediterránea', 'Mexicana', 'Peruana', 'Asiática', 'Fusión', 'De autor', 'Tradicional', 'Marisquería', 'Parrilla / Carnes', 'Vegetariana', 'Street food'];
   const knownCompanions = [...new Set(state.items.flatMap(i => (i.companions || '').split(',').map(s => s.trim()).filter(Boolean)))];
   let companionsArr = (d.companions || '').split(',').map(s => s.trim()).filter(Boolean);
   let avgPrice = d.avgPrice || '';
 
-  const snapshot = () => { const f = $('#f'); if (!f) return; for (const el of f.elements) if (el.name && el.name !== 'dishes') d[el.name] = el.type === 'range' || el.type === 'number' ? (el.value === '' ? null : +el.value) : el.value; if (f.dishes) d.dishes = f.dishes.value.split('\n').map(s => s.trim()).filter(Boolean); d.companions = companionsArr.join(', '); d.avgPrice = avgPrice || null; };
+  const snapshot = () => { const f = $('#f'); if (!f) return; for (const el of f.elements) if (el.name) d[el.name] = el.type === 'range' || el.type === 'number' ? (el.value === '' ? null : +el.value) : el.value; d.companions = companionsArr.join(', '); d.avgPrice = avgPrice || null; };
   const paint = () => {
     const isV = type === 'visited';
     const cuisineKnown = !d.cuisine || cuisines.includes(d.cuisine);
@@ -285,7 +241,6 @@ async function openForm(src) {
         <label class="f">Fecha de la visita<input type="date" name="date" value="${d.date || ''}"></label>
         <div class="f">Estrellas Michelin<div class="opts" id="stars">${[0, 1, 2, 3].map(n => `<button type="button" data-v="${n}" class="${stars_ === n ? 'on' : ''}">${n ? '★'.repeat(n) : 'Ninguna'}</button>`).join('')}</div></div>
         <div class="f full">Valoración<div class="rate-row"><input type="range" name="rating" min="0" max="10" step="0.5" value="${d.rating || 0}" style="--p:${(d.rating || 0) * 10}%"><output>${(d.rating || 0).toFixed(1)}</output></div></div>
-        <label class="f full">Platos destacados (uno por línea)<textarea name="dishes" placeholder="Gamba roja al carbón&#10;Tarta de queso">${esc((d.dishes || []).join('\n'))}</textarea></label>
         <div class="f full">¿Con quién?
           <div class="tags" id="companions-tags">${companionsArr.map((c, i) => `<span class="tag-chip">${esc(c)}<button type="button" data-rmc="${i}">×</button></span>`).join('')}<input id="companion-input" placeholder="Escribe un nombre y pulsa Enter…"></div>
           ${sugg.length ? `<div class="chip-suggest">${sugg.map(c => `<button type="button" class="chip-sugg" data-addc="${esc(c)}">+ ${esc(c)}</button>`).join('')}</div>` : ''}
@@ -296,11 +251,6 @@ async function openForm(src) {
         <label class="f">Cuándo / ocasión<input name="target" value="${esc(d.target)}" placeholder="Aniversario, verano 2027…"></label>
         <label class="f full">¿Por qué quiero ir?<textarea name="reason" placeholder="Me lo recomendó… / Salió en…">${esc(d.reason)}</textarea></label>
         <label class="f full">Enlace (web o reservas)<input name="link" type="url" value="${esc(d.link)}" placeholder="https://"></label>`}
-        <div class="f full">Fotos
-          <div class="thumbs">${pics.map((p, i) => `<div class="thumb" style="background-image:url(${p.url})"><button type="button" data-rm="${i}" aria-label="Quitar">×</button></div>`).join('')}
-          ${pics.length < PHOTOS_PER_ITEM ? '<div class="thumb add" id="add-ph">+</div>' : ''}</div>
-          <span class="note">Se guardan en tu cuenta (Supabase), privadas: nadie más puede verlas.</span>
-          <input type="file" id="ph" accept="image/*" multiple hidden></div>
       </div>
       <div class="m-foot"><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn gold" type="submit">${editing ? 'Guardar cambios' : isV ? 'Guardar recuerdo' : 'Añadir a la lista'}</button></div>
     </form>`);
@@ -318,25 +268,12 @@ async function openForm(src) {
     $('#companion-input')?.addEventListener('blur', e => { if (e.target.value.trim()) addCompanion(e.target.value); });
     $$('[data-rmc]').forEach(b => b.onclick = () => { snapshot(); companionsArr.splice(+b.dataset.rmc, 1); paint(); });
     $$('[data-addc]').forEach(b => b.onclick = () => addCompanion(b.dataset.addc));
-    $('#add-ph')?.addEventListener('click', () => $('#ph').click());
-    $('#ph').onchange = async e => {
-      snapshot(); let files = [...e.target.files]; e.target.value = ''; let bad = 0;
-      const room = PHOTOS_PER_ITEM - pics.length;
-      if (files.length > room) { toast(`Máximo ${PHOTOS_PER_ITEM} fotos por restaurante`); files = files.slice(0, Math.max(0, room)); }
-      const tempId = src.id || d.__tempId || (d.__tempId = uid());
-      for (const file of files) {
-        try { const blob = await shrink(file); const up = await uploadPhoto(tempId, blob); if (up) pics.push(up); else bad++; }
-        catch { bad++; }
-      }
-      if (bad) toast('Alguna foto no se pudo subir (¿formato HEIC o sin conexión?)'); paint();
-    };
-    $$('[data-rm]').forEach(b => b.onclick = async () => { snapshot(); const [p] = pics.splice(+b.dataset.rm, 1); paint(); if (p) await removePhotoPaths([p.path]); });
     f.onsubmit = async e => { e.preventDefault(); if (busy) return; busy = true; snapshot(); await commit(); busy = false; };
   };
   const commit = async () => {
     if (d.cuisine === '__other') d.cuisine = (d['cuisine-other'] || '').trim();
-    const it = { ...d, type, price, stars: stars_, priority: prio, name: d.name.trim(), photos: pics.map(p => p.path) };
-    delete it.__promote; delete it.__tempId; delete it['cuisine-other']; if (!it.name) return;
+    const it = { ...d, type, price, stars: stars_, priority: prio, name: d.name.trim() };
+    delete it.__promote; delete it['cuisine-other']; if (!it.name) return;
     const keepLatLng = (editing || src.__promote) && (it.city || '') === (src.city || '') && (it.country || '') === (src.country || '');
     if (!keepLatLng) { it.lat = null; it.lng = null; }
     let saved;
@@ -344,7 +281,6 @@ async function openForm(src) {
     else if (src.__promote) { saved = await updateItem(src.id, { ...itemToRow(it), type: 'visited' }); }
     else { saved = await insertItem(it); if (saved) state.items.unshift(saved); }
     if (!saved) return;
-    photos[saved.id] = pics.map(p => p.url);
     closeModal(); closeDetail();
     view = saved.type; filters = { q: '', sort: view === 'wish' ? 'prio' : 'date', cuisine: '', fav: false }; setTab(); render();
     toast(src.__promote ? 'Movido al diario' : editing ? 'Cambios guardados' : 'Añadido');
@@ -383,7 +319,7 @@ function confirmDialog(message, opts = {}) {
     $('#modal-root').onclick = e => { if (e.target.id === 'modal-root') finish(false); };
   });
 }
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('#lightbox').classList.contains('open')) $('#lightbox').classList.remove('open'); else if ($('#modal-root').classList.contains('open')) closeModal(); else closeDetail(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('#modal-root').classList.contains('open')) closeModal(); else closeDetail(); } });
 
 // Que se sienta como una app, no como una web: sin menú de copiar/compartir
 // al mantener pulsado ni arrastrar imágenes (los campos de texto siguen igual).
@@ -441,11 +377,11 @@ function renderStats() {
   const top = [...rated].sort((a, b) => b.rating - a.rating).slice(0, 5);
   const hist = Array.from({ length: 5 }, (_, k) => [`${k * 2}–${k * 2 + 2}`, rated.filter(i => k === 4 ? i.rating >= 8 : i.rating >= k * 2 && i.rating < k * 2 + 2).length]);
   const years = tally(i => i.date?.slice(0, 4)).sort((a, b) => b[0] - a[0]);
-  const mich = v.reduce((a, i) => a + (i.stars || 0), 0), dishes = v.reduce((a, i) => a + (i.dishes?.length || 0), 0);
+  const mich = v.reduce((a, i) => a + (i.stars || 0), 0);
   $('#view').innerHTML = `<div class="stats">
     <div class="panel"><h3>Nota media</h3><div class="big-ring"><b>${fmt(avg)}</b><small>sobre 10</small></div></div>
     <div class="panel w8"><h3>Tu podio</h3><div class="podium">${top.map((i, k) => `<div class="pod" data-open="${i.id}"><span class="n">${k + 1}</span><span class="t">${esc(i.name)}<small>${esc([i.city, i.country].filter(Boolean).join(', '))}</small></span><span class="s">${fmt(i.rating)}</span></div>`).join('') || '<p style="color:var(--muted)">Valora tus visitas para ver tu podio.</p>'}</div></div>
-    <div class="panel"><h3>Michelin</h3><div class="mich"><b>${mich}</b><span style="color:var(--muted);line-height:1.5">estrellas<br>en ${v.filter(i => i.stars).length} restaurantes</span></div><p style="margin-top:1.4rem;color:var(--muted)"><b style="font-family:var(--serif);font-size:1.5rem;font-weight:400">${dishes}</b> platos memorables anotados</p></div>
+    <div class="panel"><h3>Michelin</h3><div class="mich"><b>${mich}</b><span style="color:var(--muted);line-height:1.5">estrellas<br>en ${v.filter(i => i.stars).length} restaurantes</span></div></div>
     <div class="panel w8"><h3>Cocinas</h3>${bars(tally(i => i.cuisine))}</div>
     <div class="panel"><h3>Países</h3>${bars(tally(i => i.country))}</div>
     <div class="panel"><h3>Ciudades</h3>${bars(tally(i => i.city))}</div>
@@ -486,11 +422,11 @@ function dataMenu() {
     toast(error ? 'No se pudo guardar' : 'Niveles de precio guardados');
   };
   $('#wipe').onclick = async () => {
-    if (!(await confirmDialog('¿Borrar TODOS los datos y fotos de tu cuenta? No se puede deshacer.', { okText: 'Borrar todo' }))) return;
+    if (!(await confirmDialog('¿Borrar TODOS los datos de tu cuenta? No se puede deshacer.', { okText: 'Borrar todo' }))) return;
     const paths = state.items.flatMap(i => i.photos || []);
     if (paths.length) await removePhotoPaths(paths);
     await sb.from('items').delete().eq('user_id', session.user.id);
-    state = { items: [] }; Object.keys(photos).forEach(k => delete photos[k]);
+    state = { items: [] };
     closeModal(); render();
   };
   $('#signout').onclick = async () => { await sb.auth.signOut(); };
@@ -501,8 +437,7 @@ $('#import-file').onchange = async e => {
     const have = new Set(state.items.map(i => i.id));
     for (const i of j.items) {
       if (!i?.name || have.has(i.id)) continue;
-      const row = itemToRow(i); row.photos = []; // las fotos del archivo importado no se migran: pertenecen a otra cuenta
-      const saved = await insertItem(row); if (saved) state.items.unshift(saved);
+      const saved = await insertItem(i); if (saved) state.items.unshift(saved);
     }
     closeModal(); render(); toast('Importación completada');
   } catch { toast('Archivo no válido'); }
@@ -529,7 +464,6 @@ async function boot() {
   if (booted) return; booted = true;
   if (Array.isArray(session?.user?.user_metadata?.priceBreakpoints)) priceBreakpoints = session.user.user_metadata.priceBreakpoints;
   await fetchItems();
-  await loadPhotos();
   render();
 }
 function showGate(msg) {
@@ -557,7 +491,7 @@ $('#gate-form').onsubmit = async e => {
 sb.auth.onAuthStateChange((event, s) => {
   session = s;
   if (s) { hideGate(); boot(); }
-  else if (event !== 'INITIAL_SESSION') { booted = false; state = { items: [] }; Object.keys(photos).forEach(k => delete photos[k]); showGate(); }
+  else if (event !== 'INITIAL_SESSION') { booted = false; state = { items: [] }; showGate(); }
 });
 sb.auth.getSession().then(({ data }) => { session = data.session; if (session) boot(); else showGate(); });
 
