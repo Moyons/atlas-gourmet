@@ -216,7 +216,9 @@ async function openForm(src) {
   const snapshot = () => { const f = $('#f'); if (!f) return; for (const el of f.elements) if (el.name) d[el.name] = el.type === 'range' || el.type === 'number' ? (el.value === '' ? null : +el.value) : el.value; d.companions = companionsArr.join(', '); d.avgPrice = avgPrice || null; };
   const paint = () => {
     const isV = type === 'visited';
-    const cuisineKnown = !d.cuisine || cuisines.includes(d.cuisine);
+    const isOther = d.cuisine === '__other' || (!!d.cuisine && !cuisines.includes(d.cuisine));
+    const cuisineKnown = !isOther;
+    const otherText = d.cuisine === '__other' ? (d['cuisine-other'] || '') : isOther ? d.cuisine : '';
     const sugg = knownCompanions.filter(c => !companionsArr.includes(c));
     modal(`<div class="m-head"><h2>${editing ? 'Editar' : isV ? 'Nuevo recuerdo' : 'Nuevo deseo'}</h2><button class="x" data-close>×</button></div>
     <form class="m-body" id="f" autocomplete="off">
@@ -231,7 +233,7 @@ async function openForm(src) {
           ${cuisines.map(c => `<option value="${c}" ${d.cuisine === c ? 'selected' : ''}>${c}</option>`).join('')}
           <option value="__other" ${cuisineKnown ? '' : 'selected'}>Otra…</option>
         </select></label>
-        <label class="f" id="cuisine-other-wrap" style="${cuisineKnown ? 'display:none' : ''}">Especifica cuál<input name="cuisine-other" id="cuisine-other" value="${cuisineKnown ? '' : esc(d.cuisine)}" placeholder="Ej. Coreana"></label>
+        <label class="f" id="cuisine-other-wrap" style="${cuisineKnown ? 'display:none' : ''}">Especifica cuál<input name="cuisine-other" id="cuisine-other" value="${esc(otherText)}" placeholder="Ej. Coreana"></label>
         <div class="f full">
           <div style="display:flex;justify-content:space-between;align-items:baseline"><span>Precio medio por persona (€)</span><span style="text-transform:none;letter-spacing:0;color:var(--muted)">opcional, calcula el nivel solo</span></div>
           <input type="number" name="avgPrice" id="avg-price" min="0" step="1" value="${avgPrice}" placeholder="Ej. 35">
