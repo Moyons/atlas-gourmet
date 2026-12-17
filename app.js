@@ -24,15 +24,16 @@ const wish = () => state.items.filter(i => i.type === 'wish');
 const byId = id => state.items.find(i => i.id === id);
 
 /* ================= DATOS (Supabase Postgres) ================= */
+let hasVisits = false; // la columna 'visits' se crea con schema_v4.sql; hasta entonces la app no la usa
 const rowToItem = r => ({ ...r, created: new Date(r.created_at).getTime(), avgPrice: r.avg_price });
 function itemToRow(it) {
   const { id, created, type, name, city, country, address, cuisine, price, avgPrice, rating, stars, date,
-    companions, notes, reason, priority, target, link, fav, lat, lng } = it;
+    companions, notes, reason, priority, target, link, fav, lat, lng, visits } = it;
   return { type, name, city: city || null, country: country || null, address: address || null, cuisine: cuisine || null,
     price: price || null, avg_price: avgPrice || null, rating: rating ?? null, stars: stars || null, date: date || null,
     companions: companions || null, notes: notes || null,
     reason: reason || null, priority: priority || null, target: target || null, link: link || null,
-    fav: !!fav, lat: lat ?? null, lng: lng ?? null };
+    fav: !!fav, lat: lat ?? null, lng: lng ?? null, ...(hasVisits ? { visits: Math.max(1, Math.round(visits || 1)) } : {}) };
 }
 async function fetchItems() {
   const { data, error } = await sb.from('items').select('*').order('created_at', { ascending: false });
@@ -60,6 +61,28 @@ async function removePhotoPaths(paths) {
   if (!paths.length) return;
   await sb.storage.from('photos').remove(paths);
 }
+
+/* ================= DESPLEGABLES PROPIOS ================= */
+// Sustituyen al <select> del navegador. Guardan el valor en un input oculto y lanzan 'change',
+// así el resto del código los trata igual que un select.
+function ddHTML(id, name, opts, value) {
+  const cur = opts.find(o => o[0] === value) || opts[0];
+  return `<div class="dd"><input type="hidden" id="${id}" ${name ? `name="${name}"` : ''} value="${esc(cur[0])}">
+    <button type="button" class="dd-btn" aria-haspopup="listbox" aria-expanded="false"><span>${esc(cur[1])}</span></button>
+    <div class="dd-menu" role="listbox">${opts.map(([v, l]) => `<button type="button" role="option" class="dd-opt${v === cur[0] ? ' on' : ''}" data-v="${esc(v)}" aria-selected="${v === cur[0]}">${esc(l)}</button>`).join('')}</div></div>`;
+}
+document.addEventListener('click', e => {
+  const btn = e.target.closest('.dd-btn'), opt = e.target.closest('.dd-opt');
+  $$('.dd.open').forEach(d => { if (!btn || d !== btn.closest('.dd')) { d.classList.toggle('open', false); $('.dd-btn', d).setAttribute('aria-expanded', 'false'); } });
+  if (btn) { const dd = btn.closest('.dd'); dd.classList.toggle('open'); btn.setAttribute('aria-expanded', dd.classList.contains('open')); return; }
+  if (opt) {
+    const dd = opt.closest('.dd'), inp = $('input', dd);
+    inp.value = opt.dataset.v; $('.dd-btn span', dd).textContent = opt.textContent;
+    $$('.dd-opt', dd).forEach(o => { o.classList.toggle('on', o === opt); o.setAttribute('aria-selected', o === opt); });
+    inp.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $$('.dd.open').forEach(d => d.classList.toggle('open', false)); });
 
 /* ================= UTILIDADES VISUALES ================= */
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 3000); }
@@ -108,8 +131,8 @@ function renderList() {
   let html = '';
   if (all.length) html += `<div class="toolbar">
     <div class="search"><input id="q" placeholder="Buscar nombre, ciudad, cocina…" value="${esc(filters.q)}"></div>
-    <select class="pill" id="sort">${sorts.map(([v, l]) => `<option value="${v}" ${filters.sort === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-    ${cuisines.length ? `<select class="pill" id="cuis"><option value="">Todas las cocinas</option>${cuisines.map(c => `<option ${filters.cuisine === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>` : ''}
+    ${ddHTML('sort', '', sorts, filters.sort)}
+    ${cuisines.length ? ddHTML('cuis', '', [['', 'Todas las cocinas'], ...cuisines.map(c => [c, c])], filters.cuisine) : ''}
     <button class="chip ${filters.fav ? 'on' : ''}" id="favf">♥ Favoritos</button></div>`;
   const items = filtered();
   if (!items.length) {
@@ -147,7 +170,7 @@ function card(it, feat) {
   return `<article class="card${feat ? ' feat' : ''}" data-id="${it.id}" style="${toneOf(it)}">
     <div class="t-top"><span class="t-meta">${metaOf(it) || 'Restaurante'}</span>
       <button class="fav ${it.fav ? 'on' : ''}" aria-label="Favorito">${it.fav ? '♥' : '♡'}</button></div>
-    <div class="t-bot"><div class="t-name"><h3>${esc(it.name)}</h3><div class="c-sub">${esc(place)}${it.date ? (place ? ' · ' : '') + new Date(it.date + 'T12:00').getFullYear() : ''}</div></div>
+    <div class="t-bot"><div class="t-name"><h3>${esc(it.name)}</h3><div class="c-sub">${esc(place)}${it.date ? (place ? ' · ' : '') + new Date(it.date + 'T12:00').getFullYear() : ''}${it.visits > 1 ? ' · ' + it.visits + ' visitas' : ''}</div></div>
       ${it.rating ? `<div class="score">${fmt(it.rating)}</div>` : ''}</div></article>`;
 }
 function ticket(it, next) {
@@ -180,7 +203,8 @@ function openDetail(id) {
           <div class="d-meta">${metaOf(it)}</div></div>
           ${isV && it.rating ? `<div class="score">${fmt(it.rating)}</div>` : ''}</div>
       </div>
-      ${[it.companions, it.target, !isV && it.priority, it.avgPrice].some(Boolean) ? `<div class="d-facts">
+      ${[it.companions, it.target, !isV && it.priority, it.avgPrice, isV && it.visits > 1].some(Boolean) ? `<div class="d-facts">
+        ${fact('Veces que he ido', isV && it.visits > 1 ? it.visits : '')}
         ${fact('Precio medio', it.avgPrice ? `~${it.avgPrice} € por persona` : '')}
         ${fact('Con', esc(it.companions))}${fact('Prioridad', !isV ? ['', 'Baja', 'Media', 'Alta'][it.priority || 1] : '')}${fact('Cuándo', esc(it.target))}
       </div>` : ''}
@@ -228,11 +252,7 @@ async function openForm(src) {
         <label class="f">Ciudad<input name="city" value="${esc(d.city)}" placeholder="Barcelona"></label>
         <label class="f">País<input name="country" value="${esc(d.country)}" placeholder="España"></label>
         <label class="f full">Dirección<input name="address" value="${esc(d.address)}" placeholder="Calle, número…"></label>
-        <label class="f">Tipo de cocina<select name="cuisine" id="cuisine-sel" class="select">
-          <option value="">Sin especificar</option>
-          ${cuisines.map(c => `<option value="${c}" ${d.cuisine === c ? 'selected' : ''}>${c}</option>`).join('')}
-          <option value="__other" ${cuisineKnown ? '' : 'selected'}>Otra…</option>
-        </select></label>
+        <div class="f">Tipo de cocina${ddHTML('cuisine-sel', 'cuisine', [['', 'Sin especificar'], ...cuisines.map(c => [c, c]), ['__other', 'Otra…']], isOther ? '__other' : (d.cuisine || ''))}</div>
         <label class="f" id="cuisine-other-wrap" style="${cuisineKnown ? 'display:none' : ''}">Especifica cuál<input name="cuisine-other" id="cuisine-other" value="${esc(otherText)}" placeholder="Ej. Coreana"></label>
         <div class="f full">
           <div style="display:flex;justify-content:space-between;align-items:baseline"><span>Precio medio por persona (€)</span><span style="text-transform:none;letter-spacing:0;color:var(--muted)">opcional, calcula el nivel solo</span></div>
@@ -241,6 +261,7 @@ async function openForm(src) {
         <div class="f">Nivel de precio<div class="opts" id="price">${[1, 2, 3, 4].map(n => `<button type="button" data-v="${n}" class="${price === n ? 'on' : ''}">${'€'.repeat(n)}</button>`).join('')}</div></div>
         ${isV ? `
         <label class="f">Fecha de la visita<input type="date" name="date" value="${d.date || ''}"></label>
+        ${hasVisits ? `<label class="f">Veces que he ido<input type="number" name="visits" min="1" step="1" inputmode="numeric" value="${d.visits || 1}"></label>` : ''}
         <div class="f">Estrellas Michelin<div class="opts" id="stars">${[0, 1, 2, 3].map(n => `<button type="button" data-v="${n}" class="${stars_ === n ? 'on' : ''}">${n ? '★'.repeat(n) : 'Ninguna'}</button>`).join('')}</div></div>
         <div class="f full">Valoración<div class="rate-row"><input type="range" name="rating" min="0" max="10" step="0.5" value="${d.rating || 0}" style="--p:${(d.rating || 0) * 10}%"><output>${(d.rating || 0).toFixed(1)}</output></div></div>
         <div class="f full">¿Con quién?
@@ -380,10 +401,19 @@ function renderStats() {
   const hist = Array.from({ length: 5 }, (_, k) => [`${k * 2}–${k * 2 + 2}`, rated.filter(i => k === 4 ? i.rating >= 8 : i.rating >= k * 2 && i.rating < k * 2 + 2).length]);
   const years = tally(i => i.date?.slice(0, 4)).sort((a, b) => b[0] - a[0]);
   const mich = v.reduce((a, i) => a + (i.stars || 0), 0);
+  const nv = i => i.visits || 1, people = i => 1 + (i.companions || '').split(',').map(x => x.trim()).filter(Boolean).length;
+  const withPrice = v.filter(i => i.avgPrice), eur = x => Math.round(x).toLocaleString('es-ES', { useGrouping: 'always' }) + ' €';
+  const spent = withPrice.reduce((a, i) => a + i.avgPrice * people(i) * nv(i), 0);
+  const pv = withPrice.reduce((a, i) => a + nv(i), 0), avgPP = pv ? withPrice.reduce((a, i) => a + i.avgPrice * nv(i), 0) / pv : 0;
+  const totalVisits = v.reduce((a, i) => a + nv(i), 0), repeated = v.filter(i => nv(i) > 1).sort((a, b) => nv(b) - nv(a)).slice(0, 5);
   $('#view').innerHTML = `<div class="stats">
     <div class="panel"><h3>Nota media</h3><div class="big-ring"><b>${fmt(avg)}</b><small>sobre 10</small></div></div>
-    <div class="panel w8"><h3>Tu podio</h3><div class="podium">${top.map((i, k) => `<div class="pod" data-open="${i.id}"><span class="n">${k + 1}</span><span class="t">${esc(i.name)}<small>${esc([i.city, i.country].filter(Boolean).join(', '))}</small></span><span class="s">${fmt(i.rating)}</span></div>`).join('') || '<p style="color:var(--muted)">Valora tus visitas para ver tu podio.</p>'}</div></div>
     <div class="panel"><h3>Michelin</h3><div class="mich"><b>${mich}</b><span style="color:var(--muted);line-height:1.5">estrellas<br>en ${v.filter(i => i.stars).length} restaurantes</span></div></div>
+    <div class="panel w8"><h3>Tu podio</h3><div class="podium">${top.map((i, k) => `<div class="pod" data-open="${i.id}"><span class="n">${k + 1}</span><span class="t">${esc(i.name)}<small>${esc([i.city, i.country].filter(Boolean).join(', '))}</small></span><span class="s">${fmt(i.rating)}</span></div>`).join('') || '<p style="color:var(--muted)">Valora tus visitas para ver tu podio.</p>'}</div></div>
+    <div class="panel"><h3>Gasto total</h3><div class="big-ring"><b>${spent ? eur(spent) : '–'}</b><small>estimado en ${withPrice.length} ${withPrice.length === 1 ? 'restaurante' : 'restaurantes'}</small></div>
+      <p class="note" style="margin-top:.8rem">Precio medio por persona × comensales (tú y tus acompañantes) × veces que has ido.</p></div>
+    <div class="panel"><h3>Precio medio por persona</h3><div class="big-ring"><b>${avgPP ? eur(avgPP) : '–'}</b><small>de media por visita</small></div></div>
+    <div class="panel w8"><h3>Veces que has ido</h3><div class="mich"><b>${totalVisits}</b><span style="color:var(--muted);line-height:1.5">visitas<br>a ${v.length} ${v.length === 1 ? 'restaurante' : 'restaurantes'}</span></div>${repeated.length ? '<div style="margin-top:1rem">' + bars(repeated.map(i => [i.name, nv(i)])) + '</div>' : ''}</div>
     <div class="panel w8"><h3>Cocinas</h3>${bars(tally(i => i.cuisine))}</div>
     <div class="panel"><h3>Países</h3>${bars(tally(i => i.country))}</div>
     <div class="panel"><h3>Ciudades</h3>${bars(tally(i => i.city))}</div>
@@ -465,6 +495,7 @@ function priceTier(avg) {
 async function boot() {
   if (booted) return; booted = true;
   if (Array.isArray(session?.user?.user_metadata?.priceBreakpoints)) priceBreakpoints = session.user.user_metadata.priceBreakpoints;
+  hasVisits = !(await sb.from('items').select('visits').limit(1)).error;
   await fetchItems();
   render();
 }
