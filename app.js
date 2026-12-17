@@ -170,7 +170,7 @@ function card(it, feat) {
   return `<article class="card${feat ? ' feat' : ''}" data-id="${it.id}" style="${toneOf(it)}">
     <div class="t-top"><span class="t-meta">${metaOf(it) || 'Restaurante'}</span>
       <button class="fav ${it.fav ? 'on' : ''}" aria-label="Favorito">${it.fav ? '♥' : '♡'}</button></div>
-    <div class="t-bot"><div class="t-name"><h3>${esc(it.name)}</h3><div class="c-sub">${esc(place)}${it.date ? (place ? ' · ' : '') + new Date(it.date + 'T12:00').getFullYear() : ''}${it.visits > 1 ? ' · ' + it.visits + ' visitas' : ''}</div></div>
+    <div class="t-bot"><div class="t-name"><h3>${esc(it.name)}</h3><div class="c-sub">${esc(place)}${it.date ? (place ? ' · ' : '') + new Date(it.date + 'T12:00').getFullYear() : ''}${it.visits ? ' · ' + (it.visits === 1 ? '1 vez' : it.visits + ' veces') : ''}</div></div>
       ${it.rating ? `<div class="score">${fmt(it.rating)}</div>` : ''}</div></article>`;
 }
 function ticket(it, next) {
@@ -405,20 +405,28 @@ function renderStats() {
   const withPrice = v.filter(i => i.avgPrice), eur = x => Math.round(x).toLocaleString('es-ES', { useGrouping: 'always' }) + ' €';
   const spent = withPrice.reduce((a, i) => a + i.avgPrice * people(i) * nv(i), 0);
   const pv = withPrice.reduce((a, i) => a + nv(i), 0), avgPP = pv ? withPrice.reduce((a, i) => a + i.avgPrice * nv(i), 0) / pv : 0;
-  const byVisits = [...v].sort((a, b) => nv(b) - nv(a) || a.name.localeCompare(b.name)).slice(0, 8);
+  const byVisits = [...v].sort((a, b) => nv(b) - nv(a) || a.name.localeCompare(b.name));
   $('#view').innerHTML = `<div class="stats">
     <div class="panel"><h3>Nota media</h3><div class="big-ring"><b>${fmt(avg)}</b><small>sobre 10</small></div></div>
     <div class="panel"><h3>Michelin</h3><div class="mich"><b>${mich}</b><span style="color:var(--muted);line-height:1.5">estrellas<br>en ${v.filter(i => i.stars).length} restaurantes</span></div></div>
     <div class="panel w8"><h3>Tu podio</h3><div class="podium">${top.map((i, k) => `<div class="pod" data-open="${i.id}"><span class="n">${k + 1}</span><span class="t">${esc(i.name)}<small>${esc([i.city, i.country].filter(Boolean).join(', '))}</small></span><span class="s">${fmt(i.rating)}</span></div>`).join('') || '<p style="color:var(--muted)">Valora tus visitas para ver tu podio.</p>'}</div></div>
     <div class="panel"><h3>Gasto total</h3><div class="big-ring"><b>${spent ? eur(spent) : '–'}</b><small>estimado en ${withPrice.length} ${withPrice.length === 1 ? 'restaurante' : 'restaurantes'}</small></div></div>
     <div class="panel"><h3>Precio medio por persona</h3><div class="big-ring"><b>${avgPP ? eur(avgPP) : '–'}</b><small>de media por visita</small></div></div>
-    <div class="panel w8"><h3>Veces que has ido</h3>${bars(byVisits.map(i => [i.name, nv(i)]))}</div>
+    <div class="panel w8"><h3>Veces que has ido</h3><div id="visits-list"></div><button class="btn more-btn" id="visits-more" hidden>Cargar más</button></div>
     <div class="panel w8"><h3>Cocinas</h3>${bars(tally(i => i.cuisine))}</div>
     <div class="panel"><h3>Países</h3>${bars(tally(i => i.country))}</div>
     <div class="panel"><h3>Ciudades</h3>${bars(tally(i => i.city))}</div>
     <div class="panel"><h3>Precio</h3>${bars(tally(i => i.price && '€'.repeat(i.price)).sort((a, b) => a[0].length - b[0].length))}</div>
     <div class="panel"><h3>Notas</h3>${bars(hist)}</div>
     ${years.length ? `<div class="panel w8"><h3>Por año</h3>${bars(years)}</div>` : ''}</div>`;
+  let shown = 5;
+  const paintVisits = () => {
+    const rows = byVisits.slice(0, shown), top = nv(byVisits[0]);
+    $('#visits-list').innerHTML = rows.map(i => `<div class="bar"><span>${esc(i.name)}</span><div class="track"><div class="fill" style="width:${nv(i) / top * 100}%"></div></div><b>${nv(i)}</b></div>`).join('');
+    $('#visits-more').hidden = shown >= byVisits.length;
+  };
+  $('#visits-more').onclick = () => { shown += 5; paintVisits(); };
+  paintVisits();
   $$('[data-open]').forEach(p => p.onclick = () => openDetail(p.dataset.open));
   $$('.fill').forEach(f => f.style.width = f.dataset.w + '%');
 }
