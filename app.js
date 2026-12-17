@@ -405,15 +405,14 @@ function renderStats() {
   const withPrice = v.filter(i => i.avgPrice), eur = x => Math.round(x).toLocaleString('es-ES', { useGrouping: 'always' }) + ' €';
   const spent = withPrice.reduce((a, i) => a + i.avgPrice * people(i) * nv(i), 0);
   const pv = withPrice.reduce((a, i) => a + nv(i), 0), avgPP = pv ? withPrice.reduce((a, i) => a + i.avgPrice * nv(i), 0) / pv : 0;
-  const totalVisits = v.reduce((a, i) => a + nv(i), 0), repeated = v.filter(i => nv(i) > 1).sort((a, b) => nv(b) - nv(a)).slice(0, 5);
+  const byVisits = [...v].sort((a, b) => nv(b) - nv(a) || a.name.localeCompare(b.name)).slice(0, 8);
   $('#view').innerHTML = `<div class="stats">
     <div class="panel"><h3>Nota media</h3><div class="big-ring"><b>${fmt(avg)}</b><small>sobre 10</small></div></div>
     <div class="panel"><h3>Michelin</h3><div class="mich"><b>${mich}</b><span style="color:var(--muted);line-height:1.5">estrellas<br>en ${v.filter(i => i.stars).length} restaurantes</span></div></div>
     <div class="panel w8"><h3>Tu podio</h3><div class="podium">${top.map((i, k) => `<div class="pod" data-open="${i.id}"><span class="n">${k + 1}</span><span class="t">${esc(i.name)}<small>${esc([i.city, i.country].filter(Boolean).join(', '))}</small></span><span class="s">${fmt(i.rating)}</span></div>`).join('') || '<p style="color:var(--muted)">Valora tus visitas para ver tu podio.</p>'}</div></div>
-    <div class="panel"><h3>Gasto total</h3><div class="big-ring"><b>${spent ? eur(spent) : '–'}</b><small>estimado en ${withPrice.length} ${withPrice.length === 1 ? 'restaurante' : 'restaurantes'}</small></div>
-      <p class="note" style="margin-top:.8rem">Precio medio por persona × comensales (tú y tus acompañantes) × veces que has ido.</p></div>
+    <div class="panel"><h3>Gasto total</h3><div class="big-ring"><b>${spent ? eur(spent) : '–'}</b><small>estimado en ${withPrice.length} ${withPrice.length === 1 ? 'restaurante' : 'restaurantes'}</small></div></div>
     <div class="panel"><h3>Precio medio por persona</h3><div class="big-ring"><b>${avgPP ? eur(avgPP) : '–'}</b><small>de media por visita</small></div></div>
-    <div class="panel w8"><h3>Veces que has ido</h3><div class="mich"><b>${totalVisits}</b><span style="color:var(--muted);line-height:1.5">visitas<br>a ${v.length} ${v.length === 1 ? 'restaurante' : 'restaurantes'}</span></div>${repeated.length ? '<div style="margin-top:1rem">' + bars(repeated.map(i => [i.name, nv(i)])) + '</div>' : ''}</div>
+    <div class="panel w8"><h3>Veces que has ido</h3>${bars(byVisits.map(i => [i.name, nv(i)]))}</div>
     <div class="panel w8"><h3>Cocinas</h3>${bars(tally(i => i.cuisine))}</div>
     <div class="panel"><h3>Países</h3>${bars(tally(i => i.country))}</div>
     <div class="panel"><h3>Ciudades</h3>${bars(tally(i => i.city))}</div>
