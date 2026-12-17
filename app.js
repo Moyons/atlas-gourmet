@@ -114,10 +114,8 @@ function renderHero() {
   const avg = rated.length ? rated.reduce((a, i) => a + i.rating, 0) / rated.length : 0;
   const countries = new Set(v.map(i => (i.country || '').trim().toLowerCase()).filter(Boolean)).size;
   const stars = v.reduce((a, i) => a + (i.stars || 0), 0);
-  const items = [[v.length, 'visitados'], [wish().length, 'en deseos'], [countries, 'países']];
-  if (stars) items.push([stars, 'estrellas Michelin']);
-  if (avg) items.push([avg.toFixed(1), 'nota media']);
-  $('#counters').innerHTML = items.map(([n, l]) => `<span><b>${n}</b> ${l}</span>`).join('');
+  const items = [[v.length, 'visitados'], [wish().length, 'en deseos'], [countries, 'países'], [stars, 'estrellas Michelin'], [avg ? avg.toFixed(1) : '–', 'nota media']];
+  $('#counters').innerHTML = items.map(([n, l]) => `<span><b>${n}</b><i>${l}</i></span>`).join('');
 }
 
 /* ================= VISTAS ================= */
@@ -178,23 +176,28 @@ function listHTML(items) {
   return view === 'visited' ? `<div class="grid">${items.map((it, i) => card(it)).join('')}</div>`
     : `<div class="tickets">${items.map((it, i) => ticket(it, i === 0 && filters.sort === 'prio' && !filters.q)).join('')}</div>`;
 }
+const thumb = it => { const p = photos[it.id]?.[0]; return p ? `<div class="thumb-r"><img src="${p}" alt="" loading="lazy"></div>` : ''; };
 function card(it) {
   const place = [it.city, it.country].filter(Boolean).join(', ');
+  const when = it.date ? new Date(it.date + 'T12:00').toLocaleDateString('es-ES', { month: 'short', year: 'numeric' }).replace('.', '') : '';
   return `<article class="card" data-id="${it.id}">
-    <div class="cover">${media(it)}<button class="fav ${it.fav ? 'on' : ''}" aria-label="Favorito">${it.fav ? '♥' : '♡'}</button></div>
-    <div class="info"><div class="row"><h3>${esc(it.name)}</h3>${it.rating ? `<span class="score">${it.rating.toFixed(1)}</span>` : ''}</div>
-      <div class="loc">${esc(place)}${it.date ? (place ? ' · ' : '') + new Date(it.date + 'T12:00').getFullYear() : ''}</div>
-      <div class="kicker">${esc(it.cuisine || '')} ${euro(it.price)}${it.stars ? `<span class="mstars">${'★'.repeat(it.stars)}</span>` : ''}</div>
-      ${it.dishes?.length ? `<div class="more">${it.dishes.slice(0, 3).map(esc).join(' · ')}</div>` : ''}</div></article>`;
+    <div class="c-when">${when}</div>
+    <div class="c-main"><div class="c-head"><h3>${esc(it.name)}</h3><span class="lead"></span>${it.rating ? `<span class="score">${it.rating.toFixed(1)}</span>` : ''}</div>
+      <div class="c-sub">${[place, it.cuisine].filter(Boolean).map(esc).join(' · ')} ${euro(it.price)}${it.stars ? `<span class="mstars">${'★'.repeat(it.stars)}</span>` : ''}</div>
+      ${it.dishes?.length ? `<div class="more">${it.dishes.slice(0, 3).map(esc).join(' · ')}</div>` : ''}</div>
+    ${thumb(it) || '<span></span>'}
+    <button class="fav ${it.fav ? 'on' : ''}" aria-label="Favorito">${it.fav ? '♥' : '♡'}</button></article>`;
 }
 function ticket(it, next) {
-  return `<article class="ticket" data-id="${it.id}"><div class="t-media">${media(it)}</div>
-    <div class="t-body">${next ? '<span class="next">Siguiente</span>' : ''}
-      <span class="prio">${'●'.repeat(it.priority || 1)}<span style="opacity:.25">${'●'.repeat(3 - (it.priority || 1))}</span></span>
-      <h3>${esc(it.name)}</h3><div class="loc">${esc([it.city, it.country].filter(Boolean).join(', '))}${it.cuisine ? ' · ' + esc(it.cuisine) : ''}</div>
-      <p class="quote">${it.reason ? esc(it.reason) : ''}</p>
-      <div class="t-foot"><span style="display:flex;gap:.4rem;align-items:center">${it.target ? `<span class="tag">${esc(it.target)}</span>` : ''}<span class="kicker">${euro(it.price)}</span></span>
-        <button class="btn wine sm" data-went>Ya he ido</button></div></div></article>`;
+  const place = [it.city, it.country].filter(Boolean).join(', ');
+  return `<article class="ticket" data-id="${it.id}">
+    <div class="c-when"><span class="prio">${'●'.repeat(it.priority || 1)}<span style="opacity:.25">${'●'.repeat(3 - (it.priority || 1))}</span></span></div>
+    <div class="c-main">${next ? '<span class="next">Siguiente parada</span>' : ''}
+      <div class="c-head"><h3>${esc(it.name)}</h3></div>
+      <div class="c-sub">${[place, it.cuisine].filter(Boolean).map(esc).join(' · ')} ${euro(it.price)}</div>
+      ${it.reason ? `<p class="quote">${esc(it.reason)}</p>` : ''}
+      <div class="t-foot">${it.target ? `<span class="tag">${esc(it.target)}</span>` : ''}<button class="btn wine sm" data-went>Ya he ido</button></div></div>
+    ${thumb(it)}</article>`;
 }
 function bindCards() {
   $$('.card,.ticket').forEach(c => {
@@ -216,7 +219,7 @@ function openDetail(id) {
       <h2>${esc(it.name)}</h2><div class="loc">${esc([it.city, it.country].filter(Boolean).join(', '))}${it.cuisine ? ' · ' + esc(it.cuisine) : ''}</div></div>
       <div class="d-facts">
         ${isV && it.rating ? `<div class="d-score">${it.rating.toFixed(1)} <small>/ 10</small></div>` : ''}
-        ${fact('Michelin', it.stars ? `<span style="color:var(--accent2)">${'★'.repeat(it.stars)}</span>` : '')}
+        ${fact('Michelin', it.stars ? `<span style="color:var(--accent)">${'★'.repeat(it.stars)}</span>` : '')}
         ${fact('Precio', it.price ? `${'€'.repeat(it.price)}${it.avgPrice ? ` <small style="color:var(--muted)">(~${it.avgPrice}€/persona)</small>` : ''}` : '')}
         ${fact('Con', esc(it.companions))}${fact('Prioridad', !isV ? `<span style="color:var(--accent2)">${'●'.repeat(it.priority || 1)}</span>` : '')}${fact('Cuándo', esc(it.target))}
       </div>
@@ -442,7 +445,7 @@ function renderStats() {
   $('#view').innerHTML = `<div class="stats">
     <div class="panel"><h3>Nota media</h3><div class="big-ring"><b>${avg.toFixed(1)}</b><small>sobre 10</small></div></div>
     <div class="panel w8"><h3>Tu podio</h3><div class="podium">${top.map((i, k) => `<div class="pod" data-open="${i.id}"><span class="n">${k + 1}</span><span class="t">${esc(i.name)}<small>${esc([i.city, i.country].filter(Boolean).join(', '))}</small></span><span class="s">${i.rating.toFixed(1)}</span></div>`).join('') || '<p style="color:var(--muted)">Valora tus visitas para ver tu podio.</p>'}</div></div>
-    <div class="panel"><h3>Michelin</h3><div class="mich"><b>${mich}</b><span style="color:var(--muted);line-height:1.5">estrellas<br>en ${v.filter(i => i.stars).length} restaurantes</span></div><p style="margin-top:1.4rem;color:var(--muted)"><b style="font-size:1.3rem">${dishes}</b> platos memorables anotados</p></div>
+    <div class="panel"><h3>Michelin</h3><div class="mich"><b>${mich}</b><span style="color:var(--muted);line-height:1.5">estrellas<br>en ${v.filter(i => i.stars).length} restaurantes</span></div><p style="margin-top:1.4rem;color:var(--muted)"><b style="font-family:var(--serif);font-size:1.5rem;font-weight:400">${dishes}</b> platos memorables anotados</p></div>
     <div class="panel w8"><h3>Cocinas</h3>${bars(tally(i => i.cuisine))}</div>
     <div class="panel"><h3>Países</h3>${bars(tally(i => i.country))}</div>
     <div class="panel"><h3>Ciudades</h3>${bars(tally(i => i.city))}</div>
